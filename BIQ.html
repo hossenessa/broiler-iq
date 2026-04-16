@@ -1,0 +1,173 @@
+import React, { useState, useEffect, useCallback } from "react";
+// Data densely packed for high-performance calculations
+
+// 1. SEASONAL MORTALITY & ENERGY OVERRIDES
+const SEASONAL_CALIBRATION = {
+  1: { mort: 13.7, energy: 20 }, // Jan: High heating cost
+  2: { mort: 26.6, energy: 20 }, // Feb: Peak risk (Egypt standard) [cite: 1045]
+  3: { mort: 13.3, energy: 15 }, // Mar
+  8: { mort: 7.1,  energy: 10 }, // Aug: Heat stress risk [cite: 1064]
+  11: { mort: 3.8, energy: 15 }, // Nov: Optimal window [cite: 1075]
+};
+
+// 2. BREED PERFORMANCE (Calibrated at 90% of Breed Objectives)
+const BREED_STANDARDS = {
+  "Ross 308": { fcr_base: 1.55, days_to_2kg: 35, color: "#e85d04" }, // [cite: 1091]
+  "Cobb 500": { fcr_base: 1.52, days_to_2kg: 34, color: "#7209b7" }, // [cite: 1092]
+  "Arbor Acres": { fcr_base: 1.58, days_to_2kg: 36, color: "#06a77d" }, // [cite: 1096]
+  "Hubbard": { fcr_base: 1.62, days_to_2kg: 38, color: "#f59e0b" } // [cite: 1096]
+};
+
+export default function BroilerIQ() {
+  // State: Market Inputs
+  const [market, setMarket] = useState({
+    broilerLP: 79, // [cite: 1035]
+    feedLP: 24,    // [cite: 1035]
+    chickLP: 32.5  // [cite: 1036]
+  });
+
+  // State: Farm Config
+  const [config, setConfig] = useState({
+    breed: "Ross 308",
+    targetKg: 2.2,
+    birdCount: 10000,
+    month: new Date().getMonth() + 1,
+    capexEscalation: 0.10 // 10% annual escalation
+  });
+
+  // 3. CORE CALCULATION ENGINE
+  const calculateResult = useCallback(() => {
+    const breed = BREED_STANDARDS[config.breed];
+    const season = SEASONAL_CALIBRATION[config.month] || { mort: 10, energy: 15 };
+    
+    // Performance adjusted to 90% efficiency
+    const realFCR = breed.fcr_base / 0.9; 
+    const totalFeed = config.targetKg * realFCR * config.birdCount;
+    const mortalityCount = config.birdCount * (season.mort / 100);
+    const survivors = config.birdCount - mortalityCount;
+    
+    // Cost Structure
+    const feedCost = (totalFeed / config.birdCount) * market.feedLP;
+    const variableCosts = 3.5 + season.energy; // Meds + seasonal energy
+    const totalCostPerBird = market.chickLP + feedCost + variableCosts;
+    
+    const revenuePerBird = config.targetKg * market.broilerLP;
+    const breakEven = totalCostPerBird / config.targetKg;
+    const profitPerKg = market.broilerLP - breakEven;
+    
+    // EPEF Score (European Production Efficiency Factor)
+    const epef = ((survivors / config.birdCount) * 100 * config.targetKg * 100) / (breed.days_to_2kg * realFCR);
+
+    return { profitPerKg, breakEven, epef, feedCost, survivors, totalCostPerBird };
+  }, [market, config]);
+
+  const results = calculateResult();
+
+  return (
+    <div className="bg-slate-950 text-slate-100 min-h-screen p-8 font-sans">
+      {/* HEADER SECTION */}
+      <header className="flex justify-between items-center mb-8 border-b border-slate-800 pb-4">
+        <div>
+          <h1 className="text-2xl font-black tracking-tighter text-emerald-400">🐔 BROILER IQ</h1>
+          <p className="text-xs text-slate-500 uppercase tracking-widest">Egypt Poultry Intelligence Platform</p>
+        </div>
+        <div className="flex gap-4">
+          <div className="text-right">
+            <p className="text-[10px] text-slate-500 uppercase">Live Market Price</p>
+            <p className="text-lg font-bold">{market.broilerLP} <span className="text-xs font-normal">LP/kg</span></p>
+          </div>
+        </div>
+      </header>
+
+      {/* DASHBOARD GRID */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+        <KPI Card label="Profit / kg" value={`${results.profitPerKg.toFixed(2)} LP`} color="text-emerald-400" />
+        <KPI Card label="Break-Even" value={`${results.breakEven.toFixed(2)} LP`} color="text-rose-400" />
+        <KPI Card label="EPEF Score" value={results.epef.toFixed(0)} color="text-sky-400" />
+        <KPI Card label="Feed Cost/Bird" value={`${results.feedCost.toFixed(2)} LP`} color="text-amber-400" />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        {/* INTERACTIVE CONTROLS */}
+        <section className="lg:col-span-1 bg-slate-900/50 p-6 rounded-2xl border border-slate-800">
+          <h2 className="text-sm font-bold mb-6 text-slate-400 uppercase">Input Matrix</h2>
+          
+          <Control label="Target Weight (kg)" value={config.targetKg} min={1.5} max={3.5} step={0.1} 
+            onChange={(v) => setConfig({...config, targetKg: v})} />
+          
+          <div className="mb-6">
+            <label className="text-xs text-slate-500 block mb-2">Select Breed</label>
+            <div className="grid grid-cols-2 gap-2">
+              {Object.keys(BREED_STANDARDS).map(b => (
+                <button 
+                  key={b}
+                  onClick={() => setConfig({...config, breed: b})}
+                  className={`p-2 rounded-lg text-xs font-bold transition ${config.breed === b ? 'bg-emerald-500 text-black' : 'bg-slate-800 text-slate-400'}`}
+                >
+                  {b}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <Control label="Feed Price (LP/ton)" value={market.feedLP} min={15} max={35} step={0.5} 
+            onChange={(v) => setMarket({...market, feedLP: v})} />
+        </section>
+
+        {/* DATA DENSE INSIGHTS */}
+        <section className="lg:col-span-2 space-y-6">
+          <div className="bg-slate-900/50 p-6 rounded-2xl border border-slate-800">
+            <h3 className="text-sm font-bold mb-4 text-emerald-400">Cost Structure Waterfall</h3>
+            <div className="h-4 w-full bg-slate-800 rounded-full flex overflow-hidden">
+              <div style={{width: '70%'}} className="bg-amber-500 h-full" title="Feed" />
+              <div style={{width: '15%'}} className="bg-emerald-500 h-full" title="Chick" />
+              <div style={{width: '10%'}} className="bg-sky-500 h-full" title="Meds/Energy" />
+              <div style={{width: '5%'}} className="bg-slate-600 h-full" title="CapEx" />
+            </div>
+            <div className="flex gap-4 mt-4 text-[10px] text-slate-400">
+              <span className="flex items-center gap-1"><i className="w-2 h-2 bg-amber-500 rounded-full"/> Feed (70%)</span>
+              <span className="flex items-center gap-1"><i className="w-2 h-2 bg-emerald-500 rounded-full"/> Chick (15%)</span>
+            </div>
+          </div>
+
+          {/* AI ADVISOR COMPONENT (MOCKED INTERFACE) */}
+          <div className="bg-emerald-500/5 p-6 rounded-2xl border border-emerald-500/20">
+            <div className="flex items-center gap-2 mb-4">
+              <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
+              <h3 className="text-sm font-bold text-emerald-400 uppercase">AI Sell Decision Matrix</h3>
+            </div>
+            <p className="text-sm text-slate-300 leading-relaxed italic">
+              "Based on the {config.month} seasonal risk of {SEASONAL_CALIBRATION[config.month]?.mort}% mortality, 
+              current {config.breed} FCR is efficiency-positive. 14-day forecast suggests a price dip; 
+              <span className="text-emerald-400 font-bold"> SELL AT 2.1KG</span> to lock in {results.profitPerKg.toFixed(2)} LP/kg."
+            </p>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+// Reusable Sub-Components
+function KPI({ label, value, color }) {
+  return (
+    <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+      <p className="text-[10px] text-slate-500 uppercase font-bold mb-1">{label}</p>
+      <p className={`text-xl font-black ${color}`}>{value}</p>
+    </div>
+  );
+}
+
+function Control({ label, value, min, max, step, onChange }) {
+  return (
+    <div className="mb-6">
+      <div className="flex justify-between mb-2">
+        <label className="text-xs text-slate-300 font-medium">{label}</label>
+        <span className="text-xs font-bold text-emerald-400">{value}</span>
+      </div>
+      <input type="range" min={min} max={max} step={step} value={value} 
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className="w-full accent-emerald-500 bg-slate-800 h-1.5 rounded-lg appearance-none cursor-pointer" />
+    </div>
+  );
+}
